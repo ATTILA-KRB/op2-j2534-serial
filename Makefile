@@ -1,5 +1,5 @@
 CC_WIN  ?= i686-w64-mingw32-gcc
-WINFLAGS = -O2 -Wall -Wextra -Wno-unused-parameter -std=gnu99 -static -static-libgcc -D_WIN32_WINNT=0x0601
+WINFLAGS = -O2 -Wall -Wextra -Wno-unused-parameter -std=gnu99 -static -static-libgcc -D_WIN32_WINNT=0x0601 -Wl,--no-insert-timestamp
 OUT      = build
 
 all: $(OUT)/op2serial32.dll $(OUT)/j2534test.exe test
