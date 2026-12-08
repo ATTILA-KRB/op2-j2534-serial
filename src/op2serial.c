@@ -56,6 +56,7 @@ static CRITICAL_SECTION g_api;    /* one API command in flight at a time */
 static CRITICAL_SECTION g_rx;     /* stream, queues, replies */
 static CONDITION_VARIABLE g_cv;   /* signalled on any RX activity */
 static volatile LONG g_init_once;
+static HMODULE g_self;
 
 static HANDLE g_port = INVALID_HANDLE_VALUE;
 static HANDLE g_reader, g_ticker;
@@ -81,7 +82,7 @@ static void log_open(void)
 {
     char path[MAX_PATH], dir[MAX_PATH];
     const char *env = getenv("OP2_J2534_LOG");
-    DWORD v = 1, sz = sizeof(v);
+    DWORD v = 0, sz = sizeof(v);     /* off unless Logging=1: the log holds VIN and all traffic */
     HKEY k;
     if (g_log) return;
     if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\PassThruSupport.04.04\\OpenPort 2.0 serial (op2serial32)",
@@ -206,8 +207,8 @@ static int port_write(const void *d, DWORD n)
     ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
     r = WriteFile(g_port, d, n, &w, &ov);
     if (!r && GetLastError() == ERROR_IO_PENDING) {
-        if (WaitForSingleObject(ov.hEvent, 3000) != WAIT_OBJECT_0) { CancelIo(g_port); }
-        r = GetOverlappedResult(g_port, &ov, &w, FALSE);
+        if (WaitForSingleObject(ov.hEvent, 3000) != WAIT_OBJECT_0) CancelIoEx(g_port, &ov);
+        r = GetOverlappedResult(g_port, &ov, &w, TRUE);   /* wait until the kernel releases ov */
     }
     CloseHandle(ov.hEvent);
     if (!r || w != n) { lg("write failed err=%lu (%lu/%lu)", GetLastError(), w, n); return 0; }
@@ -230,9 +231,9 @@ static void rx_dispatch(void)
     while (op2_stream_next(&g_stream, &t)) {
         if (t.kind == OP2_TOK_REPLY) {
             unsigned long i = g_rep_count % REPLY_RING;
+            if (t.type == 'e' && t.nargs < 2) { lg("RX async: %s", t.text); continue; }  /* no seq: never a reply */
             g_rep[i] = t;
             g_rep_gen[i] = ++g_rep_count;
-            if (t.type == 'e' && t.nargs < 2) lg("RX async: %s", t.text);
         } else if (t.proto < MAX_PROTO && g_ch[t.proto].in_use) {
             channel_t *c = &g_ch[t.proto];
             if (g_log) {
@@ -286,6 +287,7 @@ static DWORD WINAPI reader_main(LPVOID arg)
         }
     }
     CloseHandle(ov.hEvent);
+    FreeLibraryAndExitThread(g_self, 0);
     return 0;
 }
 
@@ -338,7 +340,7 @@ static long command(op2_token *rep, DWORD timeout_ms, int want_i, const void *bo
     va_start(ap, fmt);
     n = vsnprintf(line, sizeof(line) - 16, fmt, ap);
     va_end(ap);
-    if (n < 0) return fail(ERR_FAILED, "format");
+    if (n < 0 || n >= (int)sizeof(line) - 16) return fail(ERR_FAILED, "command too long");
     if (!want_i) n += snprintf(line + n, sizeof(line) - n, " %u", seq);
     if (g_log) {
         char h[120] = "";
@@ -397,16 +399,34 @@ static void close_all(void)
 {
     int i;
     InterlockedExchange(&g_stop, 1);
-    if (g_ticker) { WaitForSingleObject(g_ticker, 2000); CloseHandle(g_ticker); g_ticker = NULL; }
+    if (g_ticker) { WaitForSingleObject(g_ticker, INFINITE); CloseHandle(g_ticker); g_ticker = NULL; }
     if (g_port != INVALID_HANDLE_VALUE) CancelIoEx(g_port, NULL);
     if (g_reader) { WaitForSingleObject(g_reader, 2000); CloseHandle(g_reader); g_reader = NULL; }
     if (g_port != INVALID_HANDLE_VALUE) { CloseHandle(g_port); g_port = INVALID_HANDLE_VALUE; }
+    /* ReadMsgs runs on the application's own threads and touches the queues
+     * under g_rx only: tear down under g_rx and wake any blocked reader. */
+    EnterCriticalSection(&g_rx);
+    g_open = 0;
     for (i = 0; i < MAX_PROTO; i++) { free(g_ch[i].q); memset(&g_ch[i], 0, sizeof(g_ch[i])); }
     memset(g_per, 0, sizeof(g_per));
-    g_open = 0;
+    WakeAllConditionVariable(&g_cv);
+    LeaveCriticalSection(&g_rx);
 }
 
 static DWORD WINAPI ticker_main(LPVOID arg);
+
+/* Worker threads hold their own module reference and leave through
+ * FreeLibraryAndExitThread: a host that FreeLibrary()s us without
+ * PassThruClose leaks the threads instead of executing unmapped code. */
+static HANDLE spawn(LPTHREAD_START_ROUTINE fn)
+{
+    HMODULE pin;
+    HANDLE t;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)(void *)fn, &pin)) return NULL;
+    t = CreateThread(NULL, 0, fn, NULL, 0, NULL);
+    if (!t) FreeLibrary(pin);
+    return t;
+}
 
 API PassThruOpen(void *pName, uint32_t *pDeviceID)
 {
@@ -441,7 +461,7 @@ API PassThruOpen(void *pName, uint32_t *pDeviceID)
     g_dead = 0;
     g_seq = 0;
     InterlockedExchange(&g_stop, 0);
-    g_reader = CreateThread(NULL, 0, reader_main, NULL, 0, NULL);
+    g_reader = spawn(reader_main);
     SetThreadPriority(g_reader, THREAD_PRIORITY_ABOVE_NORMAL);
     port_write("\r\n", 2);
     Sleep(50);
@@ -461,7 +481,7 @@ API PassThruOpen(void *pName, uint32_t *pDeviceID)
     }
     command(NULL, 1500, 0, NULL, 0, "ata");             /* drop channels left by a crashed host */
     g_open = 1;
-    g_ticker = CreateThread(NULL, 0, ticker_main, NULL, 0, NULL);
+    g_ticker = spawn(ticker_main);
     *pDeviceID = DEVICE_ID;
     lg("   firmware %s, DeviceID=%u", g_fw, DEVICE_ID);
     rc = ok();
@@ -571,8 +591,10 @@ API PassThruReadMsgs(uint32_t ChannelID, PASSTHRU_MSG *pMsg, uint32_t *pNumMsgs,
     EnterCriticalSection(&g_rx);
     if (!g_open) { LeaveCriticalSection(&g_rx); return fail(ERR_DEVICE_NOT_CONNECTED, "not open"); }
     for (;;) {
-        channel_t *c = chan(ChannelID);
+        channel_t *c;
         DWORD el;
+        if (!g_open) { LeaveCriticalSection(&g_rx); *pNumMsgs = got; return fail(ERR_DEVICE_NOT_CONNECTED, "device closed"); }
+        c = chan(ChannelID);
         if (!c) { LeaveCriticalSection(&g_rx); return fail(ERR_INVALID_CHANNEL_ID, "bad ChannelID %u", ChannelID); }
         while (got < want && c->qcount) {
             pMsg[got++] = c->q[c->qhead];
@@ -662,14 +684,18 @@ static DWORD WINAPI ticker_main(LPVOID arg)
                 channel_t *c = chan(g_per[i].chan);
                 g_per[i].next_due = now + g_per[i].interval;
                 if (c) {
+                    char keep[sizeof(g_lasterr)];
+                    memcpy(keep, g_lasterr, sizeof(keep));
                     lg("periodic #%d", i + 1);
                     write_one(c, &g_per[i].msg, 0);
+                    memcpy(g_lasterr, keep, sizeof(keep));   /* GetLastError reports the app's calls only */
                 }
             }
             LeaveCriticalSection(&g_api);
         }
         Sleep(5);
     }
+    FreeLibraryAndExitThread(g_self, 0);
     return 0;
 }
 
@@ -687,7 +713,7 @@ API PassThruStartPeriodicMsg(uint32_t ChannelID, PASSTHRU_MSG *pMsg, uint32_t *p
     if (!pMsg || !pMsgID) { rc = fail(ERR_NULL_PARAMETER, "NULL parameter"); goto out; }
     if (TimeInterval < 5 || TimeInterval > 65535) { rc = fail(ERR_INVALID_TIME_INTERVAL, "interval %u", TimeInterval); goto out; }
     if (pMsg->ProtocolID != c->proto) { rc = fail(ERR_MSG_PROTOCOL_ID, "msg protocol != channel"); goto out; }
-    if (pMsg->DataSize == 0 || pMsg->DataSize > 12) { rc = fail(ERR_INVALID_MSG, "periodic DataSize %u", pMsg->DataSize); goto out; }
+    if (pMsg->DataSize < 4 || pMsg->DataSize > 12) { rc = fail(ERR_INVALID_MSG, "periodic DataSize %u (4..12)", pMsg->DataSize); goto out; }
     for (i = 0; i < MAX_PERIODIC && g_per[i].in_use; i++) ;
     if (i == MAX_PERIODIC) { rc = fail(ERR_EXCEEDED_LIMIT, "10 periodic messages max"); goto out; }
     g_per[i].msg = *pMsg;
@@ -904,6 +930,9 @@ API PassThruIoctl(uint32_t ChannelID, uint32_t IoctlID, void *pInput, void *pOut
         if (c->proto != ISO14230) { rc = fail(ERR_INVALID_IOCTL_ID, "FAST_INIT needs ISO14230"); break; }
         if (!in || !outm || in->DataSize == 0 || in->DataSize > 255) { rc = fail(ERR_NULL_PARAMETER, "bad FAST_INIT msg"); break; }
         lgmsg("fi", in);
+        EnterCriticalSection(&g_rx);
+        c->qhead = c->qcount = 0;            /* a stale message must not pass for the response */
+        LeaveCriticalSection(&g_rx);
         rc = command(&r, 2000, 0, in->Data, in->DataSize, "aty%u %u 0", c->proto, in->DataSize);
         if (rc != STATUS_NOERROR) break;
         /* the response arrives as a normal K-line message on the channel */
@@ -941,6 +970,6 @@ out:
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
 {
     (void)h; (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH) DisableThreadLibraryCalls(h);
+    if (reason == DLL_PROCESS_ATTACH) { g_self = h; DisableThreadLibraryCalls(h); }
     return TRUE;
 }

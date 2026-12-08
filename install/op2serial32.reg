@@ -8,7 +8,7 @@ Windows Registry Editor Version 5.00
 "Vendor"="Tactrix (op2serial32, usbser)"
 "FunctionLibrary"="C:\\Program Files (x86)\\op2serial32\\op2serial32.dll"
 "ConfigApplication"=""
-"Logging"=dword:00000001
+"Logging"=dword:00000000
 "CAN"=dword:00000001
 "ISO15765"=dword:00000001
 "ISO9141"=dword:00000001

@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "../src/j2534.h"
 
 typedef long (__stdcall *tOpen)(void *, uint32_t *);
@@ -22,6 +23,21 @@ typedef long (__stdcall *tErr)(char *);
 typedef long (__stdcall *tIoctl)(uint32_t, uint32_t, void *, void *);
 
 static tErr pErr;
+static tRead g_read;
+static volatile LONG g_rch, g_rstop, g_reads, g_rerr;
+static DWORD WINAPI reader_loop(LPVOID a)
+{
+    PASSTHRU_MSG m[4];
+    (void)a;
+    while (!g_rstop) {
+        uint32_t n = 4;
+        long rc = g_read((uint32_t)g_rch, m, &n, 50 + (GetTickCount() % 400));
+        InterlockedIncrement(&g_reads);
+        if (rc != 0 && rc != ERR_TIMEOUT && rc != ERR_BUFFER_EMPTY && rc != ERR_INVALID_CHANNEL_ID &&
+            rc != ERR_DEVICE_NOT_CONNECTED) InterlockedIncrement(&g_rerr);
+    }
+    return 0;
+}
 static int fails;
 static void chk(const char *what, long rc, long want)
 {
@@ -43,7 +59,7 @@ static void set_can_id(PASSTHRU_MSG *m, uint32_t proto, uint32_t id)
 int main(int argc, char **argv)
 {
     char dll[MAX_PATH] = "op2serial32.dll", fw[80], dv[80], av[80];
-    int vin = 0, i;
+    int vin = 0, i, stress = 0;
     HMODULE h;
     uint32_t dev, ch, fid, n, v, pid;
     PASSTHRU_MSG mask, patt, flow, msg, rx[8];
@@ -51,6 +67,7 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IONBF, 0);
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--vin")) vin = 1;
+        else if (!strcmp(argv[i], "--stress") && i + 1 < argc) stress = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--registry")) {
             HKEY k; DWORD sz = sizeof(dll);
             if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\PassThruSupport.04.04\\OpenPort 2.0 serial (op2serial32)",
@@ -69,6 +86,38 @@ int main(int argc, char **argv)
     GP(tVer, PassThruReadVersion) GP(tErr, PassThruGetLastError) GP(tIoctl, PassThruIoctl)
     pErr = PassThruGetLastError;
     printf("14 exports resolved\n");
+    if (stress) {
+        /* concurrency: a reader thread hammers ReadMsgs while the main thread
+         * opens/connects/closes with a periodic message running (ticker). */
+        HANDLE th;
+        int it, bad = 0;
+        DWORD t0 = GetTickCount();
+        g_read = PassThruReadMsgs;
+        th = CreateThread(NULL, 0, reader_loop, NULL, 0, NULL);
+        for (it = 0; it < stress; it++) {
+            uint32_t mid;
+            long rc = PassThruOpen(NULL, &dev);
+            if (rc) { printf("iter %d Open rc=%ld\n", it, rc); bad++; Sleep(200); continue; }
+            rc = PassThruConnect(dev, CAN, 0, 500000, &ch);
+            if (!rc) {
+                InterlockedExchange(&g_rch, (LONG)ch);
+                set_can_id(&mask, CAN, 0); set_can_id(&patt, CAN, 0);
+                PassThruStartMsgFilter(ch, PASS_FILTER, &mask, &patt, NULL, &fid);
+                set_can_id(&msg, CAN, 0x7DF); msg.Data[4] = 0x02; msg.Data[5] = 0x3E; msg.Data[6] = 0x80; msg.DataSize = 12;
+                PassThruStartPeriodicMsg(ch, &msg, &mid, 5 + it % 20);
+                Sleep(it % 37);
+            } else { printf("iter %d Connect rc=%ld\n", it, rc); bad++; }
+            rc = PassThruClose(dev);
+            if (rc) { printf("iter %d Close rc=%ld\n", it, rc); bad++; }
+            if (it % 50 == 49) printf("   %d iterations, %ld reads, %lu ms\n", it + 1, g_reads, GetTickCount() - t0);
+        }
+        InterlockedExchange(&g_rstop, 1);
+        WaitForSingleObject(th, 5000);
+        printf("stress: %d iterations, %ld reads, %ld unexpected read rc, %d failed calls, %lu ms\n",
+               stress, g_reads, g_rerr, bad, GetTickCount() - t0);
+        printf(bad || g_rerr ? "STRESS FAILED\n" : "STRESS OK\n");
+        return bad || g_rerr;
+    }
 
     chk("PassThruOpen", PassThruOpen(NULL, &dev), 0);
     chk("PassThruReadVersion", PassThruReadVersion(dev, fw, dv, av), 0);

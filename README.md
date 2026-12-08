@@ -30,6 +30,8 @@ sur 6/14, plus l'option FORScan « MS-CAN : Shared with HS ».
    - Copie dans `C:\Program Files (x86)\op2serial32\`.
    - Enregistrement sous `HKLM\SOFTWARE\WOW6432Node\PassThruSupport.04.04\OpenPort 2.0 serial (op2serial32)`.
 3. Contrôle : `"C:\Program Files (x86)\op2serial32\j2534test.exe" --registry` doit finir sur `ALL OK`.
+   `--stress 200` répète Open/Connect/Close pendant qu'un thread lit en boucle (test de concurrence ;
+   émet un *tester present* CAN périodique, à lancer **hors véhicule**).
    Ce test n'envoie rien sur le bus.
 4. FORScan → *Réglages* → *Connexion* : type **J2534 Pass-Thru**, adaptateur
    **OpenPort 2.0 serial (op2serial32)**. Décocher le **mode démo** dans *Réglages → Général*.
@@ -43,9 +45,10 @@ Le port est détecté par SetupAPI (VID/PID). Pour forcer un port : variable d'e
 
 ## Journal
 
-Chaque appel J2534 et chaque échange série est consigné dans
-`%LOCALAPPDATA%\op2serial32\op2serial32.log` (rotation au-delà de 32 Mo). Désactivation :
-valeur `Logging=0` dans la clé de registre. Redirection : variable `OP2_J2534_LOG=<chemin>`.
+**Désactivé par défaut** : le journal contient tout le trafic en clair (VIN, échanges SecurityAccess).
+Activation : `Logging=1` dans la clé de registre (commande affichée par `install.cmd`), ou variable
+`OP2_J2534_LOG=<chemin>`. Chaque appel J2534 et chaque échange série sont alors consignés dans
+`%LOCALAPPDATA%\op2serial32\op2serial32.log` (rotation au-delà de 32 Mo).
 Les ReadMsgs vides répétés sont regroupés.
 
 ## Architecture
@@ -105,6 +108,8 @@ et de captures réelles du câble.
 - `ISO15765` : seuls les ID 11/29 bits standard ont été testés. Les adresses étendues
   (`ISO15765_ADDR_TYPE`) passent telles quelles au firmware.
 - Une seule application à la fois peut ouvrir le port COM.
+- Un hôte qui décharge la DLL (`FreeLibrary`) sans `PassThruClose` laisse fuir ses deux threads
+  (ils gardent une référence au module) : pas de plantage, mais le port reste ouvert jusqu'à la fin du processus.
 
 ## Provenance et licences
 
