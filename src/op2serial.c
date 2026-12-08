@@ -570,6 +570,7 @@ API PassThruDisconnect(uint32_t ChannelID)
     EnterCriticalSection(&g_rx);
     free(c->q);
     memset(c, 0, sizeof(*c));
+    WakeAllConditionVariable(&g_cv);         /* readers blocked on this channel return now */
     LeaveCriticalSection(&g_rx);
     if (rc == STATUS_NOERROR) rc = ok();
 out:
@@ -595,7 +596,7 @@ API PassThruReadMsgs(uint32_t ChannelID, PASSTHRU_MSG *pMsg, uint32_t *pNumMsgs,
         DWORD el;
         if (!g_open) { LeaveCriticalSection(&g_rx); *pNumMsgs = got; return fail(ERR_DEVICE_NOT_CONNECTED, "device closed"); }
         c = chan(ChannelID);
-        if (!c) { LeaveCriticalSection(&g_rx); return fail(ERR_INVALID_CHANNEL_ID, "bad ChannelID %u", ChannelID); }
+        if (!c) { LeaveCriticalSection(&g_rx); *pNumMsgs = got; return fail(ERR_INVALID_CHANNEL_ID, "bad ChannelID %u", ChannelID); }
         while (got < want && c->qcount) {
             pMsg[got++] = c->q[c->qhead];
             c->qhead = (c->qhead + 1) % RXQ_CAP;

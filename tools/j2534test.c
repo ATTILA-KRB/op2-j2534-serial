@@ -33,6 +33,7 @@ static DWORD WINAPI reader_loop(LPVOID a)
         uint32_t n = 4;
         long rc = g_read((uint32_t)g_rch, m, &n, 50 + (GetTickCount() % 400));
         InterlockedIncrement(&g_reads);
+        if (rc == ERR_DEVICE_NOT_CONNECTED || rc == ERR_INVALID_CHANNEL_ID) Sleep(1);
         if (rc != 0 && rc != ERR_TIMEOUT && rc != ERR_BUFFER_EMPTY && rc != ERR_INVALID_CHANNEL_ID &&
             rc != ERR_DEVICE_NOT_CONNECTED) InterlockedIncrement(&g_rerr);
     }
