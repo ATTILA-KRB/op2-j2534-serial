@@ -175,7 +175,7 @@ int main(int argc, char **argv)
     n = 8;
     {
         long rr = PassThruReadMsgs(ch, rx, &n, 300);
-        chk("ReadMsgs CAN 300 ms", rr, n < 8 ? ERR_TIMEOUT : 0);
+        chk("ReadMsgs CAN 300 ms", rr, n == 0 ? ERR_BUFFER_EMPTY : n < 8 ? ERR_TIMEOUT : 0);
     }
     printf("   %u CAN frames seen in 300 ms\n", n);
     chk("CLEAR_MSG_FILTERS", PassThruIoctl(ch, CLEAR_MSG_FILTERS, NULL, NULL), 0);

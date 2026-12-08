@@ -122,3 +122,13 @@ et de captures réelles du câble.
 
 Voir `NOTICE`. Projet sous licence Apache-2.0. Sans lien avec Tactrix ni FORScan.
 OpenPort est une marque de Tactrix Inc.
+
+## Réglage FORScan obligatoire (validé sur véhicule)
+
+Réglages → Connexion → *J2534 specific* → **ISO15765 support** : 3ᵉ choix (CAN brut,
+`ISO15765_J2534=2` dans `%APPDATA%\FORScan\settings.ini`). FORScan gère alors lui-même
+l'ISO-TP sur le protocole CAN. En mode *Auto* (0) ou 1, FORScan utilise le protocole ISO15765
+du câble : le PCM répond (`62 02 00 …` reçu) mais FORScan conclut « Unable to find PCM ».
+
+Validé le 08/12/2026 sur Ford C-MAX 1.6 TDCi 2008 (HS-CAN) : VIN, modules PCM/ABS/EPS/IC,
+lecture des DTC.

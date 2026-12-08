@@ -621,11 +621,12 @@ API PassThruReadMsgs(uint32_t ChannelID, PASSTHRU_MSG *pMsg, uint32_t *pNumMsgs,
         }
     }
     if (g_dead) return fail(ERR_DEVICE_NOT_CONNECTED, "cable disconnected");
-    /* Tactrix/nc-flash convention, which FORScan expects: a nonzero Timeout that
-     * expires short of NumMsgs is ERR_TIMEOUT (even with 0 read); an empty
-     * non-blocking poll is ERR_BUFFER_EMPTY. */
-    if (got < want && Timeout) { g_lasterr[0] = 0; return ERR_TIMEOUT; }
+    /* Nothing read -> ERR_BUFFER_EMPTY, whatever the Timeout (roffe/Tactrix).
+     * FORScan drains the queue after each response and treats ERR_TIMEOUT as a
+     * read failure ("Error on reading message, code: 9" -> "Unable to find PCM"),
+     * observed on a real vehicle. Partial read after a timeout -> ERR_TIMEOUT. */
     if (got == 0) { g_lasterr[0] = 0; return ERR_BUFFER_EMPTY; }
+    if (got < want && Timeout) { g_lasterr[0] = 0; return ERR_TIMEOUT; }
     rc = ok();
     return rc;
 }
