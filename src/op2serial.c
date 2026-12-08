@@ -656,7 +656,8 @@ static DWORD WINAPI ticker_main(LPVOID arg)
         DWORD now = GetTickCount();
         for (i = 0; i < MAX_PERIODIC && !g_stop; i++) {
             if (!g_per[i].in_use || (LONG)(now - g_per[i].next_due) < 0) continue;
-            EnterCriticalSection(&g_api);
+            /* never block on g_api: close_all() holds it while joining this thread */
+            if (!TryEnterCriticalSection(&g_api)) continue;
             if (g_per[i].in_use && !g_stop) {
                 channel_t *c = chan(g_per[i].chan);
                 g_per[i].next_due = now + g_per[i].interval;
