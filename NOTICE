@@ -1,0 +1,34 @@
+op2serial32
+Copyright 2026 ATTILA-KRB
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It is derived in part from the following works:
+
+1. libj2534_openport2 - https://github.com/roffe/libj2534_openport2 (commit c3afa71)
+   Licensed under the Apache License, Version 2.0.
+   Used: OpenPort 2.0 command framing (trailing sequence numbers, att timeout,
+   ato slot argument), reverse-engineering notes on the USB protocol.
+
+2. nc-flash-j2534 - https://github.com/cdufresne81/nc-flash-j2534 (commit 4c6131a)
+   Copyright (c) 2025, NikolaKozina, dshultzca. Licensed under the BSD 3-Clause License:
+
+   Redistribution and use in source and binary forms, with or without
+   modification, are permitted provided that the following conditions are met:
+   1. Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+   2. Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimer in the documentation
+      and/or other materials provided with the distribution.
+   3. Neither the name of the copyright holder nor the names of its contributors
+      may be used to endorse or promote products derived from this software
+      without specific prior written permission.
+
+   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+   AND ANY EXPRESS OR IMPLIED WARRANTIES ARE DISCLAIMED.
+
+   Used: RX record type constants, ISO15765 multi-packet assembly logic,
+   atk/aty command layouts, parser test vectors (tests/test_proto.c).
+
+OpenPort is a trademark of Tactrix Inc. FORScan is a trademark of its owners.
+This project is not affiliated with either.
