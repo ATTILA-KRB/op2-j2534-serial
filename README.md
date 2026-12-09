@@ -1,134 +1,133 @@
 # op2serial32
 
-DLL **SAE J2534-1 v04.04** (x86, 32 bits) pour le câble **Tactrix OpenPort 2.0**, qui passe par le
-pilote CDC-ACM intégré à Windows (`usbser.sys`, port `COMx`) au lieu du pilote noyau Tactrix
+**SAE J2534-1 v04.04** DLL (x86, 32-bit) for the **Tactrix OpenPort 2.0** cable. It talks through the
+CDC-ACM driver built into Windows (`usbser.sys`, `COMx` port) instead of the Tactrix kernel driver
 (`openport.sys`).
 
-Elle cible les machines où le pilote officiel ne se charge pas : Windows 11 **ARM64**
-(Parallels sur Mac Apple Silicon, Surface, Snapdragon). Elle fonctionne aussi sur Windows x86/x64.
-Rien à signer, aucun pilote à installer : Windows énumère déjà le câble comme « Périphérique série USB ».
+It targets machines where the official driver does not load: Windows 11 **ARM64**
+(Parallels on Apple Silicon Macs, Surface, Snapdragon). It also works on Windows x86/x64.
+Nothing to sign and no driver to install: Windows already enumerates the cable as a "USB Serial Device".
 
-Testée avec **FORScan 2.3.72**, qui la liste et l'ouvre sous le nom `OpenPort 2.0 serial (op2serial32)`.
+Tested with **FORScan 2.3.72**, which lists and opens it as `OpenPort 2.0 serial (op2serial32)`.
 
-## Matériel
+## Hardware
 
 | | |
 |---|---|
-| Câble | Tactrix OpenPort 2.0 (USB `0403:CC4D`, ou `0403:CC4C` avec carte microSD) |
-| Firmware testé | `1.17.4877` |
-| Windows | 11 ARM64 (x86 émulé). x86/x64 : même DLL |
-| Protocoles | `CAN`, `ISO15765`, `ISO9141`, `ISO14230` (pas de J1850 : non câblé sur l'OP2.0) |
+| Cable | Tactrix OpenPort 2.0 (USB `0403:CC4D`, or `0403:CC4C` with microSD card) |
+| Tested firmware | `1.17.4877` |
+| Windows | 11 ARM64 (emulated x86). x86/x64: same DLL |
+| Protocols | `CAN`, `ISO15765`, `ISO9141`, `ISO14230` (no J1850: not wired on the OP2.0) |
 
-Le MS-CAN Ford (broches 3/11) n'est pas routé sur l'OP2.0 : il faut un adaptateur qui le ramène
-sur 6/14, plus l'option FORScan « MS-CAN : Shared with HS ».
+Ford MS-CAN (pins 3/11) is not routed on the OP2.0: you need an adapter that brings it to
+pins 6/14, plus the FORScan option "MS-CAN: Shared with HS".
 
 ## Installation
 
-1. Brancher le câble. Vérifier dans le Gestionnaire de périphériques : *Ports (COM et LPT)* →
-   *Périphérique série USB (COMx)*. Le pilote Tactrix n'est pas nécessaire.
-2. Décompresser `op2serial32-dist.zip`, puis lancer **`install.cmd` en administrateur**.
-   - Copie dans `C:\Program Files (x86)\op2serial32\`.
-   - Enregistrement sous `HKLM\SOFTWARE\WOW6432Node\PassThruSupport.04.04\OpenPort 2.0 serial (op2serial32)`.
-3. Contrôle : `"C:\Program Files (x86)\op2serial32\j2534test.exe" --registry` doit finir sur `ALL OK`.
-   `--stress 200` répète Open/Connect/Close pendant qu'un thread lit en boucle (test de concurrence ;
-   émet un *tester present* CAN périodique, à lancer **hors véhicule**).
-   Ce test n'envoie rien sur le bus.
-4. FORScan → *Réglages* → *Connexion* : type **J2534 Pass-Thru**, adaptateur
-   **OpenPort 2.0 serial (op2serial32)**. Décocher le **mode démo** dans *Réglages → Général*.
+1. Plug in the cable. In Device Manager, check *Ports (COM & LPT)* →
+   *USB Serial Device (COMx)*. The Tactrix driver is not needed.
+2. Unzip `op2serial32-dist.zip`, then run **`install.cmd` as administrator**.
+   - Copies files to `C:\Program Files (x86)\op2serial32\`.
+   - Registers under `HKLM\SOFTWARE\WOW6432Node\PassThruSupport.04.04\OpenPort 2.0 serial (op2serial32)`.
+3. Check: `"C:\Program Files (x86)\op2serial32\j2534test.exe" --registry` must end with `ALL OK`.
+   `--stress 200` repeats Open/Connect/Close while a thread reads in a loop (concurrency test;
+   it emits a periodic CAN *tester present*, so run it **off-vehicle**).
+4. FORScan → *Settings* → *Connection*: type **J2534 Pass-Thru**, adapter
+   **OpenPort 2.0 serial (op2serial32)**. Untick **demo mode** in *Settings → General*.
 
-`uninstall.cmd` retire tout. Pour une installation manuelle, utiliser `op2serial32.reg`.
+`uninstall.cmd` removes everything. For a manual install, use `op2serial32.reg`.
 
-### Port COM
+### COM port
 
-Le port est détecté par SetupAPI (VID/PID). Pour forcer un port : variable d'environnement
-`OP2_COM=COM5`, ou nom de périphérique `COM5` passé à `PassThruOpen`.
+The port is detected through SetupAPI (VID/PID). To force a port: set the environment variable
+`OP2_COM=COM5`, or pass the device name `COM5` to `PassThruOpen`.
 
-## Journal
+## Logging
 
-**Désactivé par défaut** : le journal contient tout le trafic en clair (VIN, échanges SecurityAccess).
-Activation : `Logging=1` dans la clé de registre (commande affichée par `install.cmd`), ou variable
-`OP2_J2534_LOG=<chemin>`. Chaque appel J2534 et chaque échange série sont alors consignés dans
-`%LOCALAPPDATA%\op2serial32\op2serial32.log` (rotation au-delà de 32 Mo).
-Les ReadMsgs vides répétés sont regroupés.
+**Disabled by default**: the log contains all traffic in clear text (VIN, SecurityAccess exchanges).
+To enable it, set `Logging=1` in the registry key (command printed by `install.cmd`), or set
+`OP2_J2534_LOG=<path>`. Every J2534 call and serial exchange is then written to
+`%LOCALAPPDATA%\op2serial32\op2serial32.log` (rotated above 32 MB).
+Repeated empty ReadMsgs calls are coalesced.
 
 ## Architecture
 
 ```
 FORScan (x86) ──J2534──> op2serial32.dll ──CreateFile(\\.\COMx)──> usbser.sys ──USB CDC──> OpenPort 2.0
                            │
-                           ├─ API thread : commandes "at… <seq>\r\n", attente de la réponse portant <seq>
-                           ├─ reader thread : ReadFile overlapped → op2_stream (tokenizer) → réponses / trames
-                           ├─ op2proto.c : parseur portable (testé sur hôte, ASan/UBSan)
-                           └─ ticker thread : messages périodiques (planifiés dans la DLL, ~5 ms)
+                           ├─ API thread : commands "at… <seq>\r\n", waits for the reply carrying <seq>
+                           ├─ reader thread : ReadFile overlapped → op2_stream (tokenizer) → replies / frames
+                           ├─ op2proto.c : portable parser (host-tested, ASan/UBSan)
+                           └─ ticker thread : periodic messages (scheduled inside the DLL, ~5 ms)
 ```
 
-- Un canal par protocole (`ChannelID == ProtocolID`), 3 canaux simultanés (slots firmware).
-- Réception ISO15765 multi-paquets : `START_OF_MESSAGE` / segments / fin, indications TX, loopback.
-- Filtres : pass/block/flow-control (masque, motif, flow), 16 par canal, `atk` à l'arrêt.
+- One channel per protocol (`ChannelID == ProtocolID`), 3 simultaneous channels (firmware slots).
+- Multi-packet ISO15765 reception: `START_OF_MESSAGE` / segments / end, TX indications, loopback.
+- Filters: pass/block/flow-control (mask, pattern, flow), 16 per channel, `atk` on stop.
 - Ioctl : `GET/SET_CONFIG`, `READ_VBATT`, `READ_PROG_VOLTAGE`, `CLEAR_TX/RX_BUFFER`,
   `CLEAR_PERIODIC_MSGS`, `CLEAR_MSG_FILTERS`, `FAST_INIT`.
-- Refusés : `SetProgrammingVoltage`, `FIVE_BAUD_INIT`, tables de messages fonctionnels.
-- Conventions de retour Tactrix pour `ReadMsgs` : `ERR_TIMEOUT` si le délai expire avant d'avoir
-  lu `NumMsgs` messages, `ERR_BUFFER_EMPTY` pour une lecture non bloquante vide.
+- Rejected: `SetProgrammingVoltage`, `FIVE_BAUD_INIT`, functional message tables.
+- Tactrix return conventions for `ReadMsgs`: `ERR_TIMEOUT` if the timeout expires before
+  `NumMsgs` messages were read, `ERR_BUFFER_EMPTY` for an empty non-blocking read.
 
-### Protocole du câble (résumé)
+### Cable protocol (summary)
 
-- Commande : `at<c>[proto] args… <seq>\r\n` puis, pour `att`/`atf`/`aty`, le corps binaire.
-  Réponse : `ar<c> … <seq>\r\n`. Erreur : `are <code J2534> <seq>`.
-- Trame reçue : `ar<proto> <len> <type> <payload>` (CAN : horodatage 32 bits µs BE + ID 32 bits + données).
+- Command: `at<c>[proto] args… <seq>\r\n` then, for `att`/`atf`/`aty`, the binary body.
+  Reply: `ar<c> … <seq>\r\n`. Error: `are <J2534 code> <seq>`.
+- Received frame: `ar<proto> <len> <type> <payload>` (CAN: 32-bit µs BE timestamp + 32-bit ID + data).
 
-| Commande | Rôle |
+| Command | Purpose |
 |---|---|
-| `ati` | version firmware (réponse `ari`, sans seq) |
-| `ata` | ferme tous les canaux |
-| `ato<p> <flags> <baud> <slot>` | ouvre un canal |
-| `atc<p>` | ferme un canal |
-| `att<p> <len> <txflags> <timeout µs>` + data | émission (accusée une fois sur le bus) |
-| `atf<p> <type> <txflags> <len>` + masque/motif[/flow] | filtre → `arf<p> <id>` |
-| `atk<p> <id>` | arrêt de filtre |
+| `ati` | firmware version (reply `ari`, no seq) |
+| `ata` | closes all channels |
+| `ato<p> <flags> <baud> <slot>` | opens a channel |
+| `atc<p>` | closes a channel |
+| `att<p> <len> <txflags> <timeout µs>` + data | transmit (acknowledged once on the bus) |
+| `atf<p> <type> <txflags> <len>` + mask/pattern[/flow] | filter → `arf<p> <id>` |
+| `atk<p> <id>` | stop filter |
 | `ats<p> <param> <val>` / `atg<p> <param>` | SET/GET_CONFIG |
-| `atr 16` / `atr 17` | tension batterie / programmation (mV) |
+| `atr 16` / `atr 17` | battery / programming voltage (mV) |
 | `aty<p> <len> 0` + data | FAST_INIT K-line |
 
-## Compilation (macOS/Linux)
+## Building (macOS/Linux)
 
 ```sh
 brew install mingw-w64          # i686-w64-mingw32-gcc
-make                            # build/op2serial32.dll, build/j2534test.exe, tests hôte
+make                            # build/op2serial32.dll, build/j2534test.exe, host tests
 make dist                       # build/op2serial32-dist.zip + SHA256SUMS.txt
 ```
 
-`make test` compile le parseur pour l'hôte avec ASan/UBSan, sur des vecteurs repris de nc-flash
-et de captures réelles du câble.
+`make test` builds the parser for the host with ASan/UBSan, using vectors taken from nc-flash
+and real captures from the cable.
 
-## Limites connues
+## Known limitations
 
-- Messages périodiques émulés côté DLL (le format firmware n'est pas documenté). Précision environ 5 ms,
-  suffisante pour un *tester present*.
-- `ISO15765` : seuls les ID 11/29 bits standard ont été testés. Les adresses étendues
-  (`ISO15765_ADDR_TYPE`) passent telles quelles au firmware.
-- Une seule application à la fois peut ouvrir le port COM.
-- Un hôte qui décharge la DLL (`FreeLibrary`) sans `PassThruClose` laisse fuir ses deux threads
-  (ils gardent une référence au module) : pas de plantage, mais le port reste ouvert jusqu'à la fin du processus.
+- Periodic messages are emulated inside the DLL (the firmware format is undocumented). Accuracy is about 5 ms,
+  enough for a *tester present*.
+- `ISO15765` : only standard 11/29-bit IDs have been tested. Extended addresses
+  (`ISO15765_ADDR_TYPE`) are passed through to the firmware unchanged.
+- Only one application at a time can open the COM port.
+- A host that unloads the DLL (`FreeLibrary`) without `PassThruClose` leaks its two threads
+  (they hold a reference to the module): no crash, but the port stays open until the process exits.
 
-## Provenance et licences
+## Provenance and licenses
 
-Écrit à partir de deux implémentations libres, en complément de mesures faites sur le câble réel :
+Written from two open-source implementations, complemented by measurements on the real cable:
 
 - [`libj2534_openport2`](https://github.com/roffe/libj2534_openport2) (Apache-2.0) :
-  séquençage des commandes, `att` avec délai, slots multi-canaux, rétro-ingénierie du protocole USB.
+  command sequencing, `att` with timeout, multi-channel slots, USB protocol reverse engineering.
 - [`nc-flash-j2534`](https://github.com/cdufresne81/nc-flash-j2534) (BSD-3-Clause) :
-  types d'enregistrements RX, assemblage ISO15765, `atk`/`aty`, vecteurs de tests du parseur.
+  RX record types, ISO15765 reassembly, `atk`/`aty`, parser test vectors.
 
-Voir `NOTICE`. Projet sous licence Apache-2.0. Sans lien avec Tactrix ni FORScan.
-OpenPort est une marque de Tactrix Inc.
+See `NOTICE`. Licensed under Apache-2.0. Not affiliated with Tactrix or FORScan.
+OpenPort is a trademark of Tactrix Inc.
 
-## Réglage FORScan obligatoire (validé sur véhicule)
+## Required FORScan setting (validated on a vehicle)
 
-Réglages → Connexion → *J2534 specific* → **ISO15765 support** : 3ᵉ choix (CAN brut,
-`ISO15765_J2534=2` dans `%APPDATA%\FORScan\settings.ini`). FORScan gère alors lui-même
-l'ISO-TP sur le protocole CAN. En mode *Auto* (0) ou 1, FORScan utilise le protocole ISO15765
-du câble : le PCM répond (`62 02 00 …` reçu) mais FORScan conclut « Unable to find PCM ».
+Settings → Connection → *J2534 specific* → **ISO15765 support**: 3rd choice (raw CAN,
+`ISO15765_J2534=2` in `%APPDATA%\FORScan\settings.ini`). FORScan then handles
+ISO-TP itself on the CAN protocol. In *Auto* (0) or 1 mode, FORScan uses the cable's ISO15765
+protocol: the PCM answers (`62 02 00 …` received) but FORScan concludes "Unable to find PCM".
 
-Validé le 08/12/2026 sur Ford C-MAX 1.6 TDCi 2008 (HS-CAN) : VIN, modules PCM/ABS/EPS/IC,
-lecture des DTC.
+Validated on 2026-12-08 on a 2008 Ford C-MAX 1.6 TDCi (HS-CAN): VIN, PCM/ABS/EPS/IC modules,
+DTC reading.
